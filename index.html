@@ -17,7 +17,7 @@ button{background:rgba(255,255,255,.1);color:#fff;border:0;border-radius:999px;p
 <script>
 window.onerror=e=>{document.getElementById('err').textContent='エラー: '+e};
 const cv=document.getElementById('c'),ctx=cv.getContext('2d'),nowEl=document.getElementById('now');
-let W,H,DPR,segments=[],queue=[],pen=null,paused=false,speedMul=1,last=performance.now(),hue=42;
+let W,H,DPR,segments=[],queue=[],pen=null,paused=false,speedMul=1,last=performance.now(),clock=0,hue=42,nextHue=42,current=null;
 const PHI=(1+Math.sqrt(5))/2, SQ2=Math.sqrt(2), SQ3=Math.sqrt(3);
 const LIFE=26000;
 function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0)}
@@ -28,8 +28,17 @@ function arcPts(cx,cy,r,a0,a1,n=42){let a=[];for(let i=0;i<=n;i++){let t=a0+(a1-
 function linePts(x1,y1,x2,y2,n=24){let a=[];for(let i=0;i<=n;i++){let t=i/n;a.push(pt(x1+(x2-x1)*t,y1+(y2-y1)*t))}return a}
 function polyPts(points,close=true){let a=[];let ps=close?[...points,points[0]]:points;for(let i=0;i<ps.length-1;i++){a.push(...linePts(ps[i].x,ps[i].y,ps[i+1].x,ps[i+1].y,18).slice(0,-1))}a.push(ps[ps.length-1]);return a}
 function spiral(cx,cy,r0,ratio,turns,dir=1){let a=[],steps=Math.floor(turns*90),a0=rnd(0,Math.PI*2);for(let i=0;i<=steps;i++){let t=i/steps,ang=a0+dir*t*turns*Math.PI*2,r=r0*Math.pow(ratio,t*turns*4);a.push(pt(cx+Math.cos(ang)*r,cy+Math.sin(ang)*r))}return a}
-function fibSquares(cx,cy,s){let fib=[1,1,2,3,5,8,13],x=cx,y=cy,pts=[],dirs=[[1,0],[0,-1],[-1,0],[0,1]];let px=x,py=y;pts.push(pt(px,py));fib.forEach((f,i)=>{let d=dirs[i%4],len=f*s;px+=d[0]*len;py+=d[1]*len;pts.push(pt(px,py));let d2=dirs[(i+1)%4];px+=d2[0]*len;py+=d2[1]*len;pts.push(pt(px,py));});return polyPts(pts,false)}
-function yamato(cx,cy,w){let h=w/SQ2,pts=[];let rects=[[cx-w/2,cy-h/2,w,h]];for(let i=0;i<6;i++){let r=rects[rects.length-1];let nw=r[2]/2,nh=r[3];rects.push([r[0]+nw,r[1],nw,nh]);}
+// 1・1・2・3・5・8・13の正方形を右→上→左→下の順に付け足す。各正方形は対角の角で終わり、そこが次の正方形の始点になる
+function fibSquares(cx,cy,s){let x0=cx,y0=cy,x1=cx+s,y1=cy+s,pts=[];
+ const trace=(ax,ay,bx,by)=>pts.push(...polyPts([pt(ax,ay),pt(bx,ay),pt(bx,by),pt(ax,by),pt(ax,ay),pt(bx,ay),pt(bx,by)],false));
+ trace(x0,y0,x1,y1);
+ for(let i=0;i<6;i++){const w=x1-x0,h=y1-y0;
+  if(i%4===0){trace(x1,y1,x1+h,y0);x1+=h}
+  else if(i%4===1){trace(x1,y0,x0,y0-w);y0-=w}
+  else if(i%4===2){trace(x0,y0,x0-h,y1);x0-=h}
+  else{trace(x0,y1,x1,y1+w);y1+=w}}
+ return pts}
+function yamato(cx,cy,w){let h=w/SQ2,pts=[];let rects=[[cx-w/2,cy-h/2,w,h]];for(let i=0;i<6;i++){let [x,y,rw,rh]=rects[rects.length-1];rects.push(rw>=rh?[x+rw/2,y,rw/2,rh]:[x,y+rh/2,rw,rh/2]);}
  rects.forEach(r=>{pts.push(...polyPts([pt(r[0],r[1]),pt(r[0]+r[2],r[1]),pt(r[0]+r[2],r[1]+r[3]),pt(r[0],r[1]+r[3])]))});return pts}
 function circles(cx,cy,r){let pts=[];for(let i=0;i<7;i++){let rr=r/Math.pow(PHI,i/2),ang=i*2.399963;pts.push(...arcPts(cx+Math.cos(ang)*r*.55,cy+Math.sin(ang)*r*.55,rr,0,Math.PI*2,54))}return pts}
 function triangles(cx,cy,r){let pts=[];for(let i=0;i<6;i++){let rr=r/Math.pow(SQ3,i/2),rot=rnd(0,6.28)+i*.52,p=[];for(let k=0;k<3;k++){let a=rot+k*Math.PI*2/3;p.push(pt(cx+Math.cos(a)*rr,cy+Math.sin(a)*rr))}pts.push(...polyPts(p))}return pts}
@@ -46,7 +55,7 @@ function makeMotif(seed){
   ['黄金角 137.5° 葉序',()=>phyllotaxis(cx,cy,base*rnd(.24,.36))],
   ['円周率 π = 3.141… 円弧',()=>arcPts(cx,cy,base*rnd(.16,.3),rnd(0,6.28),rnd(0,6.28)+Math.PI*rnd(1.2,2.4),90)]
  ];
- const [name,fn]=pick(kinds);nowEl.textContent=name;hue=(hue+rnd(24,72))%360;
+ const [name,fn]=pick(kinds);nextHue=(nextHue+rnd(24,72))%360;const motif={name,hue:nextHue};
  let raw=fn();
  // 図形全体を画面内の安全範囲へ収める（縦横比は保つ）
  const marginX=34,top=92,bottom=82;
@@ -60,25 +69,29 @@ function makeMotif(seed){
  const targetCy=Math.min(Math.max(wantCy,top+drawnH/2),H-bottom-drawnH/2);
  const offX=targetCx-(minX+bw/2)*scale,offY=targetCy-(minY+bh/2)*scale;
  let pts=raw.map(p=>pt(p.x*scale+offX,p.y*scale+offY));
- if(pen&&pts.length){queue.push(...linePts(pen.x,pen.y,pts[0].x,pts[0].y,36).slice(1));}
- queue.push(...pts.slice(1));
+ const from=queue.length?queue[queue.length-1]:pen;
+ if(from)pts=[...linePts(from.x,from.y,pts[0].x,pts[0].y,36).slice(1),...pts.slice(1)];
+ for(const p of pts){p.motif=motif;queue.push(p)}
 }
+// ペンが次の図形に入った時点で、名前と色を切り替える
+function enter(motif){if(motif===current)return;current=motif;hue=motif.hue;nowEl.textContent=motif.name}
 function step(now){
  requestAnimationFrame(step);let dt=Math.min(50,now-last);last=now;
  ctx.fillStyle='#10131a';ctx.fillRect(0,0,W,H);
  if(!paused){
+   clock+=dt; // 止めている間は線の寿命も止める
    if(queue.length<80)makeMotif();
    let dist=dt*.16*speedMul;
    while(dist>0&&queue.length){
-     let next=queue[0];if(!pen){pen=next;queue.shift();continue}
+     let next=queue[0];enter(next.motif);if(!pen){pen=next;queue.shift();continue}
      let dx=next.x-pen.x,dy=next.y-pen.y,d=Math.hypot(dx,dy);
-     if(d<=dist){segments.push({x1:pen.x,y1:pen.y,x2:next.x,y2:next.y,born:now,hue});pen=next;queue.shift();dist-=d}
-     else{let nx=pen.x+dx/d*dist,ny=pen.y+dy/d*dist;segments.push({x1:pen.x,y1:pen.y,x2:nx,y2:ny,born:now,hue});pen=pt(nx,ny);dist=0}
+     if(d<=dist){segments.push({x1:pen.x,y1:pen.y,x2:next.x,y2:next.y,born:clock,hue});pen=next;queue.shift();dist-=d}
+     else{let nx=pen.x+dx/d*dist,ny=pen.y+dy/d*dist;segments.push({x1:pen.x,y1:pen.y,x2:nx,y2:ny,born:clock,hue});pen=pt(nx,ny);dist=0}
    }
  }
- segments=segments.filter(s=>now-s.born<LIFE);
+ segments=segments.filter(s=>clock-s.born<LIFE);
  ctx.lineCap='round';ctx.lineJoin='round';
- for(const s of segments){let age=(now-s.born)/LIFE;let a=Math.pow(1-age,1.35)*.92;ctx.strokeStyle=`hsla(${s.hue},72%,${68-age*18}%,${a})`;ctx.lineWidth=2.2-age*1.1;ctx.beginPath();ctx.moveTo(s.x1,s.y1);ctx.lineTo(s.x2,s.y2);ctx.stroke()}
+ for(const s of segments){let age=(clock-s.born)/LIFE;let a=Math.pow(1-age,1.35)*.92;ctx.strokeStyle=`hsla(${s.hue},72%,${68-age*18}%,${a})`;ctx.lineWidth=2.2-age*1.1;ctx.beginPath();ctx.moveTo(s.x1,s.y1);ctx.lineTo(s.x2,s.y2);ctx.stroke()}
  if(pen){ctx.fillStyle='rgba(255,255,255,.95)';ctx.beginPath();ctx.arc(pen.x,pen.y,3,0,7);ctx.fill();ctx.fillStyle='hsla('+hue+',90%,75%,.22)';ctx.beginPath();ctx.arc(pen.x,pen.y,13,0,7);ctx.fill()}
 }
 makeMotif({x:W/2,y:H/2});requestAnimationFrame(step);
